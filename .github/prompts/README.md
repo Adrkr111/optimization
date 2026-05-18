@@ -51,35 +51,104 @@ If you want it available **globally** across every repo without copying:
 
 ### Step 3. Add the required settings
 
-Open `settings.json` (`Cmd+Shift+P` → Preferences: Open User Settings (JSON)) and add:
+Open `settings.json` (`Cmd+Shift+P` → **Preferences: Open User Settings (JSON)**) and add:
 
 ```json
 {
+  "chat.promptFiles": true,
+  "chat.promptFilesRecommendations": {},
   "github.copilot.chat.codeGeneration.useInstructionFiles": true,
+  "chat.instructionsFilesLocations": {
+    ".github/instructions": true,
+    ".github": true
+  },
   "chat.useAgentsMdFile": true,
-  "chat.includeApplyingInstructions": true,
-  "chat.includeReferencedInstructions": true,
   "chat.agent.maxRequests": 50,
   "chat.tools.autoApprove": false
 }
 ```
 
-- `useInstructionFiles` / `useAgentsMdFile` / `includeApplyingInstructions` — make sure the Operating Manual loads on every chat turn.
-- `includeReferencedInstructions` — lets `task.prompt.md` pull in `exemplars.md` when referenced.
-- `chat.agent.maxRequests: 50` — **critical**. `/task` does many internal file reads, searches, and command runs during its loop. Without this raised, the loop hits the per-turn ceiling and stops mid-task.
-- `autoApprove: false` — you stay in control of destructive operations the agent might attempt.
+What each setting does — **`chat.promptFiles: true` is non-negotiable; without it nothing else matters**:
+
+- **`chat.promptFiles: true`** — the master switch. Turns on the *prompt files* feature, which is what makes `.prompt.md` files appear as `/<name>` slash commands. **If `/task` doesn't show up, this is why 95% of the time.**
+- `chat.promptFilesRecommendations: {}` — silences the "we recommend these prompt files" popup; harmless.
+- `github.copilot.chat.codeGeneration.useInstructionFiles: true` — loads `.github/copilot-instructions.md` on every chat turn.
+- `chat.instructionsFilesLocations` — extra hint to VS Code about where the Operating Manual lives. Belt-and-suspenders with the above.
+- `chat.useAgentsMdFile: true` — also loads `AGENTS.md` (defense in depth across Copilot variants).
+- `chat.agent.maxRequests: 50` — **critical for /task to finish**. `/task` does many internal file reads, searches, and command runs. The default ceiling (15) cuts it off mid-task. 50 is comfortable; 100 if you're feeling generous.
+- `chat.tools.autoApprove: false` — you stay in control of destructive operations the agent might attempt.
 
 ### Step 4. Verify it's loaded
 
-1. Reload VS Code (`Cmd+Shift+P` → "Reload Window").
-2. Open Copilot Chat.
-3. Switch to **Agent** mode (mode picker at the top of the chat panel — must be Agent, not Ask or Edit).
-4. Type `/` — you should see `task` in the suggestions.
-5. Run any small request via `/task`. In the response, expand the **References** section. You should see:
+1. Reload VS Code (`Cmd+Shift+P` → **Developer: Reload Window**).
+2. Open Copilot Chat (`Ctrl/Cmd + Alt + I`).
+3. Switch to **Agent** mode (mode picker at the top of the chat panel — must be **Agent**, not Ask or Edit; this is the most common reason `/task` doesn't appear).
+4. Type `/` in the chat input — you should see `task` in the suggestion list.
+5. Run any small request via `/task` (e.g., `/task explain what this repo does`). In the response, expand the **References** section. You should see:
    - `copilot-instructions.md`
    - `task.prompt.md`
 
-If both are listed → setup is correct. If not, double-check file paths and the settings above.
+If both are listed → setup is correct.
+
+### If Step 4 fails — run this diagnostic checklist in order
+
+The setup has *no fewer* than 6 moving parts. Walk them top to bottom:
+
+1. **Are you in Agent mode?** Mode picker is at the top of the Copilot Chat panel. Choices are typically **Ask** / **Edit** / **Agent**. Prompt files only attach as slash commands in **Agent** mode. This is the #1 reason `/task` doesn't show up.
+
+2. **Is `chat.promptFiles: true` actually in your settings?** Open `Cmd+Shift+P` → **Preferences: Open Settings (UI)** → search `prompt files` → confirm the checkbox is **on**. If it's not listed at all, your VS Code is too old (see #6 below).
+
+3. **Did you reload the window** after editing settings? VS Code does NOT auto-pick-up new settings for chat features. `Cmd+Shift+P` → **Developer: Reload Window**.
+
+4. **Is the file at the exact path `.github/prompts/task.prompt.md` *in the workspace root*?**
+   ```bash
+   # in the repo root:
+   ls -la .github/prompts/task.prompt.md
+   ```
+   Common mistakes:
+   - File is at `prompts/task.prompt.md` (missing `.github/` prefix).
+   - File is at `.github/copilot-prompts/task.prompt.md` (wrong subfolder name — must be exactly `prompts`).
+   - You opened a *subfolder* of the repo in VS Code instead of the repo root, so `.github/` is not at the workspace root from VS Code's point of view.
+   - File is named `task.md` instead of `task.prompt.md` (the `.prompt.md` extension is required).
+
+5. **Is the YAML frontmatter intact?** The file must start with:
+   ```
+   ---
+   description: '...'
+   argument-hint: '...'
+   agent: agent
+   ---
+   ```
+   If you opened it and lost the frontmatter while editing — Copilot won't recognize it as a prompt file.
+
+6. **Are your VS Code and Copilot Chat extension versions recent enough?**
+   - VS Code: 1.95+ (released Oct 2024). Check `Code → About Visual Studio Code`. If older, run **Update Visual Studio Code**.
+   - GitHub Copilot Chat extension: 0.22+ (custom slash commands feature). Check the Extensions panel → GitHub Copilot Chat → version number. Update if older.
+   - If your org pins extension versions, you may need to ask IT to allow a newer Copilot Chat.
+
+7. **Are prompt files enabled by your org's Copilot policy?** Some orgs disable custom prompt files at the org level. Try:
+   - `Cmd+Shift+P` → **Chat: Create Prompt File** — if this command doesn't exist or errors out, the feature is disabled (either by version or policy).
+   - Test with a trivial prompt file: create `.github/prompts/hello.prompt.md` with content:
+     ```
+     ---
+     description: 'test'
+     ---
+     Say hello.
+     ```
+     If `/hello` doesn't show either, the issue is the feature itself (version or policy), not the file. If `/hello` shows but `/task` doesn't — it's specific to `task.prompt.md` (re-check its frontmatter).
+
+8. **As a last resort**, run `Cmd+Shift+P` → **Chat: List Prompt Files** (if available in your version) or **Developer: Open Webview Developer Tools** in the chat panel and check the console for errors.
+
+### If none of the above works — fallback path: reference the prompt directly
+
+If your VS Code / Copilot Chat version doesn't support the `/task` slash command yet, you can still use the same prompt as a manual attachment:
+
+1. Open Copilot Chat in **Agent** mode.
+2. Click the paperclip / attach icon → pick **Add Files** → attach `.github/prompts/task.prompt.md`.
+3. Type your request as plain text (the request the `/task` would have received).
+4. Send.
+
+The model reads the attached prompt file as instructions and behaves the same way. Less ergonomic — but functionally identical.
 
 ---
 
@@ -200,7 +269,7 @@ Skim the early phases for sanity-check. Read the diff carefully. Verify the capt
 ## Common issues
 
 **`/task` not showing in the slash menu.**
-→ Check that you're in **Agent** mode (not Ask or Edit). Check the file is at `.github/prompts/task.prompt.md` in the repo root (or that the global path is configured per Step 2). Reload VS Code.
+→ See the full diagnostic checklist at the end of Step 4 above. The #1 cause is *not being in Agent mode*; the #2 cause is missing `chat.promptFiles: true` in settings.
 
 **The response stops mid-task.**
 → You hit `chat.agent.maxRequests`. Raise the limit further; `/task` is heavy by design.
