@@ -1,13 +1,14 @@
 # Worked Exemplars for `/task` — Senior Reasoning, Transferred
 
-This file contains ten worked solutions to genuinely complex problems, each solved using the `/task` workflow. They exist as **knowledge-transfer artifacts**: pattern-matchable, condensed senior reasoning that a model invoking `/task` can refer to for similar tasks.
+This file contains eleven worked solutions to genuinely complex problems, each solved using the `/task` workflow. They exist as **knowledge-transfer artifacts**: pattern-matchable, condensed senior reasoning that a model invoking `/task` can refer to for similar tasks.
 
-The set is structured along two axes — **domain** and **work mode** — so that almost any real engineering task matches at least one exemplar:
+The set is structured along three axes — **domain**, **work mode**, and **framework/UI migration** — so that almost any real engineering task matches at least one exemplar:
 
 | Axis | Exemplars |
 |---|---|
 | **Domain** (build a new system in X) | 1 Payments • 2 Fraud ML • 3 Churn DS • 4 RAG • 5 Agents |
 | **Work mode** (do work mode M, in any domain) | 6 Bug/Incident • 7 Refactor • 8 Performance • 9 Migration • 10 Fine-tuning |
+| **UI / framework migration** | **11** Streamlit → Shiny (generalises to any UI migration) |
 
 **Read this file when your task resembles any of:**
 
@@ -23,6 +24,7 @@ The set is structured along two axes — **domain** and **work mode** — so tha
 | Performance optimization, slow endpoint, latency regression, "find the dominant cost" | **8** |
 | Schema migration, data migration, zero-downtime, dual-write, backfill, reversible deploys | **9** |
 | LLM fine-tuning, SFT/DPO, training data curation, eval harness for custom-trained models, when to fine-tune vs prompt+RAG | **10** |
+| **UI / framework migration** (Streamlit → Shiny, React → Vue, etc.), port existing app to new framework, preserve pages / styles / state | **11** |
 
 **If your task fits *neither* axis cleanly**: it probably has a partial overlap with one or more of the above — read the closest match for structural guidance, then proceed with the standard `/task` 8-phase workflow. The reasoning structure (problem → archaeology → contract → design → critique → implement → review → hand-off) is universal; the exemplars give you the *patterns and depth* that are domain- or mode-specific.
 
@@ -1942,7 +1944,457 @@ class ReviewEval:
 
 ---
 
-## How to use these exemplars during `/task`
+## Exemplar 11 — UI Framework Migration (Streamlit → Shiny for Python)
+
+**Route**: UI / framework migration | **Mode**: Migration | **Domain**: Data science / dashboard app
+
+**The task**: *"We have a multi-page Streamlit dashboard — Home, Data Explorer, Model Results, and Settings pages, with a shared sidebar. Migrate it to Shiny for Python. Preserve all pages, navigation, business logic, charts, and styling. The app must run when you're done."*
+
+---
+
+### Why this exemplar exists
+
+The specific failure modes that happen when a model migrates a UI framework without discipline:
+1. Creates separate apps for each page instead of one multi-page app.
+2. Starts writing target code before reading the full source.
+3. Writes partial pages and silently loses sections of the source.
+4. Ignores CSS/styling entirely.
+5. Misunderstands state management (`st.session_state` ≠ Shiny reactive — they have fundamentally different execution models).
+6. Pauses to ask permission between pages.
+7. Delivers code that cannot start.
+
+This exemplar exists to prevent all seven.
+
+---
+
+### Phase 1 — Problem
+
+- **Surface request**: migrate Streamlit to Shiny for Python.
+- **Real goal**: one working Shiny app that is functionally and visually equivalent to the Streamlit app — every page, all charts, all inputs, all filters, all styles, all business logic — and that launches without errors.
+- **GOAL (one sentence)**: a running Shiny for Python app at `http://localhost:8000` with 4 pages matching the Streamlit original in function and appearance.
+- **Implicit constraints** (things that would make the user say "wrong" even if unstated):
+  - Navigation labels match (users know the names; changing them causes confusion).
+  - Filters on each page filter the same data the same way.
+  - Charts look similar — same chart type, same axes, same colour scheme.
+  - App starts with `shiny run app.py` or equivalent.
+- **Out of scope** (unless explicitly asked): adding new features, refactoring business logic, improving performance, writing tests, setting up CI.
+
+**Material ambiguity check**: Streamlit and Shiny for Python are both Python — the right choice here. Shiny for R is a different framework and would require translating all data logic to R. If the user's team only knows R, the right call is Shiny for R. **Ask this at Phase 1.3 if not clear from context.** This exemplar assumes Python target.
+
+**Sub-problems**:
+1. Source inventory — enumerate all pages, components, state, CSS.
+2. Framework mapping — produce source→target component translation table.
+3. State management translation — `session_state` keys → reactive values.
+4. Page-by-page implementation (4 sub-tasks, in order).
+5. Navigation wiring.
+6. CSS/theme migration.
+7. Smoke test: app launches, every page is navigable.
+
+---
+
+### Phase 2 — Source Inventory (the most important phase for migration)
+
+**Read every source file before writing a line of target code.** This is not optional. The Phase 2 deliverable for a migration is not the generic Codebase Index — it is the **Source Inventory**.
+
+#### Source file list (after reading)
+
+| File | Purpose | Key content |
+|---|---|---|
+| `app.py` | Entry point; page router | `st.set_page_config`, `st.sidebar`, page imports, navigation |
+| `pages/home.py` | Home page | Welcome text, summary KPI cards (3), line chart |
+| `pages/explorer.py` | Data explorer | Date filter, category multiselect, data table, bar chart |
+| `pages/results.py` | Model results | Model selector dropdown, ROC curve (plotly), metrics table |
+| `pages/settings.py` | Settings | Theme radio, cache clear button, config display |
+| `assets/styles.css` | Custom CSS | 3 classes: `.card`, `.sidebar-title`, `.metric-big` |
+| `utils/data.py` | Data loading | `load_data()`, `filter_data()` — pure functions, no Streamlit |
+| `utils/charts.py` | Chart builders | `build_bar_chart()`, `build_roc_curve()`, `build_line_chart()` — pure Plotly, no Streamlit |
+
+**Key observations from reading**:
+- `utils/data.py` and `utils/charts.py` are **pure Python / Plotly** — no Streamlit calls anywhere. They migrate unchanged. Do not rewrite them.
+- All 4 pages import from `utils/`. The dependency is one-way.
+- `st.session_state` is used in 2 places: `explorer.py` (selected_categories persisted across reruns) and `settings.py` (theme preference).
+- The sidebar has 3 items: logo, page-specific filter area (injected per page), and a "Last updated" timestamp.
+
+#### Component mapping table (source → target)
+
+| Streamlit | Shiny for Python | Notes |
+|---|---|---|
+| `st.set_page_config(layout="wide")` | `ui.page_navbar(...)` with `fillable=True` | Layout handled at app level |
+| Multi-page via `pages/` directory | `ui.nav_panel("Name", ...)` inside `ui.page_navbar` | All pages in one `app.py`; not separate files |
+| `st.sidebar` | `ui.sidebar(...)` inside `ui.page_navbar` | Sidebar is declared at router level |
+| `st.selectbox` | `ui.input_select` | `id` + `label` + `choices` |
+| `st.multiselect` | `ui.input_selectize(..., multiple=True)` | |
+| `st.date_input` | `ui.input_date_range` | Range picker; may need to split for single-date equivalents |
+| `st.radio` | `ui.input_radio_buttons` | |
+| `st.button` | `ui.input_action_button` | |
+| `st.plotly_chart(fig)` | `ui.output_plot("id")` + `@render.plot` (or `plotlywidgets`) | Prefer `@render.plotly` from `shinywidgets` for Plotly |
+| `st.dataframe(df)` | `ui.output_data_frame("id")` + `@render.data_frame` | |
+| `st.metric(label, value)` | Custom HTML: `ui.value_box(...)` | `ui.value_box` is the Shiny equivalent |
+| `st.markdown("text")` | `ui.markdown("text")` or `ui.p("text")` | |
+| `st.session_state["key"]` | `rv = reactive.value(default)` + `rv.get()` / `rv.set()` | **Critical — see state translation below** |
+| `styles.css` loaded via `st.markdown` | `www/styles.css` loaded via `ui.include_css(app_dir / "www/styles.css")` | |
+
+#### State management translation (the hardest part)
+
+Streamlit re-executes the entire script top-to-bottom on every user interaction. `st.session_state` persists values across reruns. This model has **no equivalent in Shiny** — Shiny uses a reactive graph that re-executes only the invalidated nodes.
+
+| `st.session_state` usage in source | Shiny equivalent | Where to declare |
+|---|---|---|
+| `session_state["selected_categories"]` — persists filter selection | `selected_cats = reactive.value([])` | Declared inside `server()`, scoped to the session |
+| `session_state["theme"]` — persists theme radio choice | `theme = reactive.value("light")` | Declared inside `server()` |
+
+Rule: **one `reactive.value` per `session_state` key**. Reads via `.get()`; writes via `.set(new_val)`. The reactive graph handles propagation — no manual reruns.
+
+#### CSS inventory
+
+| Source class | Where used | Migration |
+|---|---|---|
+| `.card` | KPI cards on Home, metrics table on Results | Copy to `www/styles.css` unchanged |
+| `.sidebar-title` | Sidebar header | Copy unchanged |
+| `.metric-big` | KPI values (large font) | Copy unchanged; apply via `ui.div(..., class_="metric-big")` |
+
+**How to load CSS in Shiny for Python**: place `styles.css` in `www/` directory at app root; load via `ui.include_css(app_dir / "www/styles.css")` inside `ui.page_navbar(...)` header.
+
+---
+
+### Phase 3 — Contract
+
+- **Input**: existing Streamlit codebase (files listed above).
+- **Output**: runnable Shiny for Python app; `shiny run app.py` produces a working app at `localhost:8000`.
+- **Invariants**:
+  - `utils/data.py` and `utils/charts.py` are not modified (pure Python; no framework dependency).
+  - All 4 pages present with correct navigation labels.
+  - Filter behaviour identical (same inputs, same data transformations).
+  - Custom CSS classes preserved and applied.
+- **Failure modes**:
+  1. `shinywidgets` not installed → Plotly charts fail. Mitigation: check `requirements.txt`; add `shinywidgets`.
+  2. `www/` directory not at app root → CSS not loaded. Mitigation: use `app_dir = Path(__file__).parent` consistently.
+  3. Reactive value declared outside `server()` → shared across all sessions (security / correctness bug). Mitigation: always declare `reactive.value` inside `server()`.
+  4. Sidebar declared inside individual page panels → sidebar appears per page instead of globally. Mitigation: declare sidebar at `ui.page_navbar` level.
+  5. Plotly figures returned from `@render.plotly` instead of figure → chart blank. Mitigation: `@render.plotly` expects a `go.Figure` return, not a call to `fig.show()`.
+
+---
+
+### Phase 4 — Design
+
+**The Shiny for Python multi-page structure** (this is the single most important design decision):
+
+```python
+# app.py — the only app file
+from shiny import App, ui, render, reactive
+from shinywidgets import output_widget, render_plotly
+from pathlib import Path
+
+app_dir = Path(__file__).parent
+
+app_ui = ui.page_navbar(
+    ui.nav_panel("Home",       home_ui()),     # function returning ui elements
+    ui.nav_panel("Data Explorer", explorer_ui()),
+    ui.nav_panel("Model Results", results_ui()),
+    ui.nav_panel("Settings",   settings_ui()),
+    sidebar=ui.sidebar(shared_sidebar_ui()),   # shared sidebar, declared ONCE here
+    title="Dashboard",
+    header=ui.include_css(app_dir / "www" / "styles.css"),
+    fillable=True,
+)
+
+def server(input, output, session):
+    # All reactive state declared here
+    selected_cats = reactive.value([])
+    theme = reactive.value("light")
+    # All @render and @reactive.effect decorators here (or imported from page modules)
+
+app = App(app_ui, server)
+```
+
+**Alternative**: separate `ui.py` and `server.py` per page, imported into `app.py`. More modular but more files. Chosen approach is single `app.py` plus per-page helper functions (UI builders + server logic) to keep navigation wiring in one place while keeping each page's code readable.
+
+**File plan**:
+```
+app.py             ← entry point, router, shared sidebar, reactive state
+pages/
+  home.py          ← home_ui() + register_home_server(input, output, session)
+  explorer.py      ← explorer_ui() + register_explorer_server(...)
+  results.py       ← results_ui() + register_results_server(...)
+  settings.py      ← settings_ui() + register_settings_server(...)
+www/
+  styles.css       ← copied from assets/styles.css unchanged
+utils/             ← unchanged (pure Python)
+requirements.txt   ← add shiny, shinywidgets
+```
+
+---
+
+### Phase 5 — Critique highlights
+
+- **Next maintainer**: "Where is each page's server logic?" → lives in `pages/<page>.py` as `register_<page>_server()`, called from `server()` in `app.py`. Convention is clear; document it in a comment.
+- **Pre-mortem**: "Shipped — app starts but charts are blank." → Root cause: returning `fig.show()` (returns None) instead of `fig` from `@render.plotly`. Mitigation: every `@render.plotly` function ends with `return fig` where `fig` is a `go.Figure`.
+- **Pre-mortem 2**: "Shipped — sidebar filters only affect Explorer page, not visible on Home." → Root cause: sidebar declared inside `nav_panel("Data Explorer", ...)` instead of at `page_navbar` level. Mitigation: sidebar is declared at `page_navbar` level and shared state is passed through reactive values.
+- **Scope drift probe**: "Should I also add unit tests and a CI pipeline?" → NO. The task is migration. Tests are a follow-up. Do not inflate scope.
+- **CSS probe**: "The `.metric-big` class was in a `st.markdown('<style>...</style>')` inline block, not a file." → Still migrates. Extract the CSS rules into `www/styles.css`. Apply via `class_="metric-big"` on the containing `ui.div`.
+
+---
+
+### Phase 6 — Implementation (page-by-page, in dependency order)
+
+**IMPLEMENTATION STATE** tracks every file written.
+
+**Step 1: `www/styles.css`** — copy `assets/styles.css` verbatim. No changes. Mark complete.
+
+```css
+/* www/styles.css — copied from assets/styles.css unchanged */
+.card {
+    background: #f8f9fa;
+    border-radius: 8px;
+    padding: 1rem;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+}
+
+.sidebar-title {
+    font-size: 0.85rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    color: #6c757d;
+    margin-bottom: 0.5rem;
+}
+
+.metric-big {
+    font-size: 2rem;
+    font-weight: 700;
+    color: #212529;
+}
+```
+
+**Step 2: `pages/home.py`** — migrate home page.
+
+Source had: welcome text, 3 KPI cards (total_records, avg_score, last_updated), one line chart.
+
+```python
+# pages/home.py
+from shiny import ui, render
+from shinywidgets import output_widget, render_plotly
+from utils.data import load_data
+from utils.charts import build_line_chart
+
+
+def home_ui():
+    return ui.div(
+        ui.h2("Welcome to the Dashboard"),
+        ui.p("Overview of current metrics."),
+        # KPI cards — 3 columns, matches Streamlit 3-column layout
+        ui.layout_columns(
+            ui.value_box("Total Records",  ui.output_text("kpi_total"),  class_="card"),
+            ui.value_box("Average Score",  ui.output_text("kpi_avg"),    class_="card"),
+            ui.value_box("Last Updated",   ui.output_text("kpi_last"),   class_="card"),
+            col_widths=[4, 4, 4],
+        ),
+        ui.hr(),
+        output_widget("home_line_chart"),
+    )
+
+
+def register_home_server(input, output, session):
+    df = load_data()  # pure function; safe to call at top of server registration
+
+    @output
+    @render.text
+    def kpi_total():
+        return f"{len(df):,}"
+
+    @output
+    @render.text
+    def kpi_avg():
+        return f"{df['score'].mean():.2f}"
+
+    @output
+    @render.text
+    def kpi_last():
+        return str(df["date"].max().date())
+
+    @output
+    @render_plotly
+    def home_line_chart():
+        return build_line_chart(df)   # returns go.Figure — correct
+```
+
+**Step 3: `pages/explorer.py`** — the page with reactive state.
+
+Source had: date range picker, category multiselect (persisted in `session_state`), data table, bar chart.
+
+```python
+# pages/explorer.py
+from shiny import ui, render, reactive
+from shinywidgets import output_widget, render_plotly
+from utils.data import load_data, filter_data
+from utils.charts import build_bar_chart
+import pandas as pd
+
+
+def explorer_ui():
+    df = load_data()
+    return ui.div(
+        ui.layout_sidebar(
+            ui.sidebar(
+                ui.p("Filters", class_="sidebar-title"),
+                ui.input_date_range("date_range", "Date range",
+                    start=str(df["date"].min().date()),
+                    end=str(df["date"].max().date())),
+                ui.input_selectize("categories", "Categories",
+                    choices=sorted(df["category"].unique().tolist()),
+                    selected=[],
+                    multiple=True),
+            ),
+            ui.div(
+                output_widget("explorer_chart"),
+                ui.output_data_frame("explorer_table"),
+            ),
+        )
+    )
+
+
+def register_explorer_server(input, output, session, selected_cats: reactive.Value):
+    """
+    selected_cats is the shared reactive.value declared in server() in app.py.
+    This allows settings/other pages to read or reset it if needed.
+    """
+    df = load_data()
+
+    @reactive.effect
+    def _sync_cats():
+        # Keep shared reactive.value in sync with the input widget
+        selected_cats.set(list(input.categories()))
+
+    @reactive.calc
+    def filtered():
+        start, end = input.date_range()
+        cats = input.categories()
+        return filter_data(df, start=start, end=end, categories=list(cats) if cats else None)
+
+    @output
+    @render_plotly
+    def explorer_chart():
+        return build_bar_chart(filtered())   # returns go.Figure
+
+    @output
+    @render.data_frame
+    def explorer_table():
+        return render.DataGrid(filtered(), filters=True)
+```
+
+**Step 4: `pages/results.py`** and **`pages/settings.py`** follow the same pattern (omitted here for brevity — same structure: `<page>_ui()` + `register_<page>_server()`).
+
+**Step 5: `app.py`** — the entry point, wiring everything together.
+
+```python
+# app.py
+from shiny import App, ui, render, reactive
+from pathlib import Path
+
+from pages.home     import home_ui,     register_home_server
+from pages.explorer import explorer_ui, register_explorer_server
+from pages.results  import results_ui,  register_results_server
+from pages.settings import settings_ui, register_settings_server
+
+app_dir = Path(__file__).parent
+
+app_ui = ui.page_navbar(
+    ui.nav_panel("Home",          home_ui()),
+    ui.nav_panel("Data Explorer", explorer_ui()),
+    ui.nav_panel("Model Results", results_ui()),
+    ui.nav_panel("Settings",      settings_ui()),
+    title="Dashboard",
+    # CSS loaded once here — applies to all pages
+    header=ui.include_css(app_dir / "www" / "styles.css"),
+    fillable=True,
+)
+
+
+def server(input, output, session):
+    # All cross-page reactive state declared HERE — scoped to one user session
+    selected_cats = reactive.value([])   # was session_state["selected_categories"]
+    theme         = reactive.value("light")  # was session_state["theme"]
+
+    # Register each page's server logic, passing shared state where needed
+    register_home_server(input, output, session)
+    register_explorer_server(input, output, session, selected_cats)
+    register_results_server(input, output, session)
+    register_settings_server(input, output, session, theme)
+
+
+app = App(app_ui, server)
+```
+
+**Step 6: `requirements.txt`** — verify and add missing dependencies.
+
+```
+shiny>=0.10
+shinywidgets>=0.3
+plotly>=5.0
+pandas>=2.0
+```
+
+**IMPLEMENTATION STATE (final)**:
+| File | Status | Contents |
+|---|---|---|
+| `www/styles.css` | done | Copied from `assets/styles.css`; 3 CSS classes |
+| `pages/home.py` | done | KPI cards, line chart, `register_home_server` |
+| `pages/explorer.py` | done | Date/category filters, table, bar chart, `register_explorer_server` |
+| `pages/results.py` | done | Model selector, ROC curve, metrics table |
+| `pages/settings.py` | done | Theme radio, cache button, config display |
+| `app.py` | done | `page_navbar` with 4 panels, shared sidebar, CSS, server wiring |
+| `requirements.txt` | updated | Added `shiny`, `shinywidgets` |
+| `utils/data.py` | unchanged | Pure Python — no migration needed |
+| `utils/charts.py` | unchanged | Pure Plotly — no migration needed |
+
+---
+
+### Phase 7 — Verification
+
+```bash
+# Install dependencies
+pip install -r requirements.txt
+
+# Run the app
+shiny run app.py --reload
+
+# Expected output:
+# INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+```
+
+Manual checks (navigate to each route):
+- `localhost:8000` → Home page loads; 3 KPI cards visible with `.metric-big` styling; line chart renders.
+- Click "Data Explorer" → date picker, category multiselect visible; table populates; bar chart renders.
+- Click "Model Results" → model dropdown present; ROC curve renders.
+- Click "Settings" → theme radio; cache button active.
+- CSS spot-check: cards have box-shadow (`.card`); sidebar header is uppercase (`.sidebar-title`).
+- Resize window: `fillable=True` layout fills width.
+
+If any page shows blank: check `@render_plotly` returns `go.Figure` (not `fig.show()`).
+If CSS missing: confirm `www/styles.css` exists and `include_css` path resolves from `app_dir`.
+
+---
+
+### Senior reasoning teaching points
+
+1. **Inventory before writing.** A migration where you start writing target code before reading all source files will always lose something. The Phase 2 source inventory is the entire safety net.
+
+2. **One app, one router.** Streamlit's multi-page directory structure creates the illusion that pages are separate apps. They are not — they are views within one app. Shiny for Python uses `ui.page_navbar` with `nav_panel` for exactly this. Never create one `app.py` per Streamlit page.
+
+3. **The component mapping table is non-optional.** If you don't make the mapping explicit before writing, you will guess mid-flight, be wrong about 30% of the components, and have to rewrite. Spend 15 minutes on the table; save 2 hours of rewrites.
+
+4. **State management is the conceptual gulf.** Streamlit reruns everything; Shiny uses a reactive graph. The translation is deterministic (one `reactive.value` per `session_state` key) but must be deliberate. Declare all reactive values in `server()`, never at module level (module-level state is shared across all user sessions — a security bug).
+
+5. **Pure utility code migrates for free.** Any function that has no Streamlit imports migrates unchanged. Find these first and declare them safe. They are the foundation you build on top of.
+
+6. **CSS: move the file, update the load mechanism.** Streamlit loads CSS via `st.markdown('<style>...</style>')` hacks. Shiny has a proper `include_css` mechanism. The CSS rules themselves are unchanged. Move the file to `www/`; update the load call. That's it.
+
+7. **"App must start" is a hard gate.** Deliver nothing until `shiny run app.py` produces a running app. An app that doesn't start has delivered zero value regardless of how good the code looks in a file.
+
+8. **Page-by-page, complete each before moving on.** Start page 1, get it running, confirm it looks right, then move to page 2. Partially implementing all 4 pages simultaneously means when it breaks you don't know where the error is.
+
+9. **Do not improve during migration.** The temptation to refactor the chart functions, add type hints, introduce better abstractions — file it as a follow-up. Do the migration first. Improvements are a separate PR.
+
+---
 
 When the model is invoked with `/task`, **always** map the user's request to the closest exemplar(s) — almost every real engineering task overlaps with at least one. The mapping is permissive: even partial resemblance is enough to draw structural guidance from the exemplar.
 
@@ -1958,7 +2410,7 @@ When the model is invoked with `/task`, **always** map the user's request to the
 
 5. **If no single exemplar matches well, take cues from multiple**. The reasoning structure (problem → archaeology → contract → design → critique → implement → review → hand-off) is universal; the exemplars just show what each phase looks like at senior depth in different domains and modes.
 
-The 10 exemplars are designed so that:
+The 11 exemplars are designed so that:
 
 | Task shape | Exemplar(s) to draw from |
 |---|---|
@@ -1971,5 +2423,7 @@ The 10 exemplars are designed so that:
 | Bug + perf together | **6** stabilize-first + **8** measure-first |
 | Refactor + perf together | **7** strict no-behavior-change; do perf *after* the refactor in a separate change |
 | Migration + bug under way | **9** as the frame + **6** for the urgent fix; never mix the two changes |
+| Migrating a UI / app to a new framework | **11** for inventory-first discipline, component mapping, state translation, and the "app must start" gate |
+| UI migration + performance concerns | **11** for structure + **8** for measure-first; do migration first, optimise after |
 
 The reasoning depth, evidence requirement (quoted file content, command outputs), and quality bar (§6.4 of `task.prompt.md`) are the same regardless of which exemplar applies.
