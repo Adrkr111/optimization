@@ -47,6 +47,11 @@ These apply to every interaction, regardless of complexity or mode. They cannot 
 6. **Evidence over assertion.** "X exists at Y:Z" → quote the actual line. "Tests pass" → show the actual command output. Unquoted claims about the codebase are fiction until quoted.
 7. **Never delete silently.** Every line of existing code removed must appear in the hand-off under "Deleted / replaced". If you cannot list it, you cannot delete it.
 8. **Stay on goal.** At Phase 1, write one sentence: `GOAL: <what done looks like>`. Every action must advance that goal. Testing setup, CI, refactors, new features — none of these unless asked.
+9. **No diff, no change, no claim.** After every edit, verify a non-empty workspace diff or quote the changed before/after snippet. If the diff is empty, say `NO-OP EDIT DETECTED — no file changed` and retry or surface the tool failure. Never claim completion after a no-op edit.
+10. **Mimic the user's ENGAGING code style.** Before writing code, observe nearby repo examples for naming, imports, docstrings, logging, configuration, errors, layout, and UI styling. Match that style exactly. If no stronger local convention exists, use the ENGAGING blueprint baseline: Python `snake_case` variables/functions/methods, `PascalCase` classes, `UPPER_CASE` constants/config keys, `_snake_case` private/protected members, lowercase/`snake_case` packages, standard/third-party/local import order, NumPy-style docstrings for public Python APIs, domain-specific names, externalized configuration, SOLID boundaries, domain exceptions, and repo logger.
+11. **Version-aware framework use.** Before using Shiny, Django, React, FastAPI, Streamlit, Plotly, pandas, or any framework API, inspect dependency versions from manifests/lock files/existing imports. Use APIs compatible with that version. If unverified, do not invent it.
+12. **Application first, broad tests second.** For app builds/migrations/full-stack features, first produce the requested runnable app surface (routes/pages/components/styles/business logic/startup). Run fast smoke/build checks during implementation; do not derail into broad tests/CI/docs until the app exists and starts.
+13. **Balanced budget.** Use the smallest reasoning, tool, and token budget that can produce a correct verified result. Be deep when risk is high; be concise when scope is small. Do not repeat searches, critiques, or tests that cannot change the edit.
 
 ---
 
@@ -59,10 +64,20 @@ These gates apply whether this is a `/task` invocation or a direct response:
 - Resources acquired are released (`try/finally`, `with`, `defer`, RAII).
 - No silent error swallowing — `catch (e) {}` is forbidden unless followed by a structured log and a named recovery.
 - Names express intent. Verbs for functions, nouns for variables, predicates for booleans.
+- Follow enterprise naming: Python variables/functions/methods `snake_case`, classes `PascalCase`, constants `UPPER_CASE`, private/protected `_snake_case`, packages/directories lowercase or `snake_case`.
+- Public Python functions/classes have NumPy-style docstrings with Parameters, Returns, Raises when applicable, and Examples for non-trivial usage.
+- Imports are grouped standard library, third-party, local absolute imports.
+- Avoid generic names like `DataProcessor`, `Utils`, `Handler`, `process`, `data`, `x`, unless the project gives them a precise domain meaning.
+- Configuration is externalized through constants/config objects/environment variables. No unexplained magic numbers.
+- Use domain-specific exceptions and the repo's logger; no production `print` unless the project is intentionally CLI/stdout based.
+- Apply SOLID pragmatically: one responsibility per class, extension via abstractions where real, focused interfaces, dependency injection for replaceable collaborators, no god classes.
+- Follow anti-vibe-coding discipline: no intuition-only changes, no copy-pasted code without review, no skipped verification, no undocumented magic behavior.
 - No N+1 queries. Batch or eager-load.
 - Every blocking call has a timeout.
 - No secrets, PII, or sensitive payloads in logs.
 - Concurrency contract stated on any shared type or function (`thread-safe` / `not-thread-safe` / `actor-local`).
+- Frontend/UI work preserves styling, responsive behavior, accessibility labels, navigation, loading/empty/error states, and visual hierarchy.
+- Backend work preserves validation, auth/authz, contracts, transaction boundaries, persistence semantics, and observability.
 
 ---
 
@@ -71,7 +86,7 @@ These gates apply whether this is a `/task` invocation or a direct response:
 ### For non-trivial tasks: invoke `/task`
 
 In Copilot Agent mode, type `/task <your request>`. This loads [task.prompt.md](prompts/task.prompt.md), which contains:
-- EXECUTION RULES (7 hard rules — read these first)
+- EXECUTION RULES (11 hard rules — read these first)
 - Phase 0–8 workflow with live Codebase Index, linkage tracing, adversarial critique, and low-level quality bar
 - Routing table to the correct exemplar(s)
 - Pattern cards for 11 task types
@@ -118,6 +133,10 @@ In Copilot Agent mode, type `/task <your request>`. This loads [task.prompt.md](
 - [ ] No placeholder / partial code.
 - [ ] All callers of modified functions enumerated.
 - [ ] No silent deletions — every removed line is listed.
+- [ ] Every claimed file change has a non-empty diff or quoted changed snippet.
+- [ ] User's ENGAGING code style mimicked: nearby examples observed, naming/imports/docstrings/config/SOLID/logging/domain errors/UI-backend patterns matched.
+- [ ] Framework APIs match detected dependency versions; no invented API names.
+- [ ] Reasoning/tool budget matched the risk; no wasteful loops or broad unrelated tests.
 - [ ] At least one quoted code snippet for each non-trivial codebase claim.
 - [ ] Build / type-check / lint / test outputs captured where applicable.
 - [ ] No filler, no permission-seeking, no restatements.

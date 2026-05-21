@@ -53,19 +53,20 @@ If you want it available **globally** across every repo without copying:
 
 ### Step 3. Add the required settings
 
-In VS Code 1.108+, prompt files are **on by default** — you don't need to enable them. You only need to raise the agent request ceiling so `/task`'s long internal loop doesn't get cut off.
+In VS Code 1.108+, prompt files are **on by default** — you don't need to enable them. You only need a reasonable agent request ceiling so `/task` has enough room for real work without encouraging waste.
 
 Open `settings.json` (`Cmd+Shift+P` → **Preferences: Open User Settings (JSON)**) and add just these:
 
 ```json
 {
-  "chat.agent.maxRequests": 50,
+  "chat.agent.maxRequests": 25,
   "github.copilot.chat.codeGeneration.useInstructionFiles": true,
   "chat.useAgentsMdFile": true
 }
 ```
 
-- **`chat.agent.maxRequests: 50`** — **the only setting that actually matters for /task to finish**. Default is 25; /task burns through that fast doing file reads, searches, and verification commands.
+- **`chat.agent.maxRequests: 25`** — balanced default. Enough for most feature, refactor, UI, and bug-fix tasks while limiting runaway loops.
+- Use **50 only for large migrations / production incidents / deep cross-module refactors** where many files must be read and verified.
 - `github.copilot.chat.codeGeneration.useInstructionFiles: true` — loads `.github/copilot-instructions.md` on every turn. Default is on, but explicit is safer across versions.
 - `chat.useAgentsMdFile: true` — loads `AGENTS.md` too. Default is on; explicit for safety.
 
@@ -226,6 +227,8 @@ Phase 1 — Problem
 Phase 2 — Codebase Index (live, with quoted evidence)
   • File Index | Symbol Index | Type Index | Call Graph | Data Flow |
     Ownership | Invariants | Conventions
+  • Detected framework/dependency versions and compatible APIs
+  • Naming/import/docstring/logging/config/style conventions to match
   • Linkage Trace for every symbol it intends to touch
   • Evidence pack (quoted snippets from real files)
 
@@ -241,16 +244,21 @@ Phase 5 — Multi-persona critique (reviewer / on-call / next-maintainer /
 Phase 6 — Atomic implementation steps with verify-as-you-go.
           §6.4 quality bar visible (complexity, concurrency,
           cancellation, idempotency, errors, observability annotated).
+          ENGAGING style mimicry visible: it cites nearby repo examples
+          and follows their naming, imports, NumPy docstrings, config,
+          SOLID boundaries, logging, domain errors, UI/backend patterns.
+          For app work: runnable application surface before broad tests.
+          Non-empty diff proof captured after every claimed edit.
           Actual command outputs captured.
 
 Phase 7 — 8-pass self-review (correctness, hallucination, completeness,
           regression, tests, performance, security, conventions)
 
 Phase 8 — Terse hand-off (route, summary, final fresh index, changes,
-          verification with command outputs, risks, follow-ups)
+          diff proof, verification with command outputs, risks, follow-ups)
 ```
 
-Skim the early phases for sanity-check. Read the diff carefully. Verify the captured command outputs are real (you'll see actual `pnpm test` / `pytest` stdout, not just "tests pass").
+Skim the early phases for sanity-check. Read the **Diff proof** section carefully. If it claims files changed but shows no concrete changed snippet, treat the response as failed. Verify the captured command outputs are real (you'll see actual `pnpm test` / `pytest` stdout, not just "tests pass").
 
 ---
 
@@ -268,7 +276,7 @@ Skim the early phases for sanity-check. Read the diff carefully. Verify the capt
 → See the full diagnostic checklist at the end of Step 4 above. The #1 cause is *not being in Agent mode*; the #2 cause is missing `chat.promptFiles: true` in settings.
 
 **The response stops mid-task.**
-→ You hit `chat.agent.maxRequests`. Raise the limit further; `/task` is heavy by design.
+→ You hit `chat.agent.maxRequests`. Raise from 25 to 50 only for genuinely large tasks. If a small task hits the limit, the model is looping wastefully — tell it to apply the adaptive budget and produce the smallest verified change.
 
 **The codebase index looks shallow / hallucinated.**
 → The model didn't actually read enough files. Push back: "go back to Phase 2 — your File Index doesn't quote the actual files. Re-read." Or attach the files explicitly with `#file:`.
@@ -279,13 +287,25 @@ Skim the early phases for sanity-check. Read the diff carefully. Verify the capt
 **It produced placeholder code (`# ... rest unchanged`, `// TODO`).**
 → The Operating Manual forbids this; the prompt forbids this. If it slips through, push back: "the operating manual forbids placeholders. Produce the complete file."
 
+**It said it changed a file, but the file did not change.**
+→ This is now explicitly forbidden by the `No diff, no change, no claim` rule. Push back: "NO-OP EDIT DETECTED. Re-run Phase 6, verify a non-empty diff, and do not claim completion until the workspace diff proves the change."
+
+**It starts writing tests/CI before the app exists.**
+→ Push back: "Follow Rule 11. Complete the requested runnable app surface first, then run app-start/navigation/style verification, then targeted tests."
+
+**It uses framework APIs that don't exist in your installed version.**
+→ Push back: "Re-run Phase 2. Detect dependency versions from manifests/lock files and use only APIs compatible with those versions."
+
+**It ignores your ENGAGING code style.**
+→ Push back: "Re-run Phase 2 §H and Phase 6. First cite nearby repo examples, then mimic the ENGAGING style: snake_case functions, PascalCase classes, UPPER_CASE constants, NumPy docstrings, grouped imports, externalized config, SOLID boundaries, domain errors, repo logger, UI/backend patterns, and anti-vibe-coding verification."
+
 ---
 
 ## When to add or modify exemplars
 
 Add a new exemplar to `exemplars.md` when:
 
-- You repeatedly do a kind of task that none of the 10 cover well.
+- You repeatedly do a kind of task that none of the 11 cover well.
 - You hit a class of bug or design problem in your work whose senior reasoning would transfer.
 
 Edit existing exemplars when:
